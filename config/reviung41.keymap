@@ -1,0 +1,13 @@
+// Reviung41: 41 keys, 5 thumbs plus an outer column on each side.
+// Layers live in config/shared/layers.dtsi. The shield itself comes from ZMK.
+// The outer columns are the same on every layer, so T5 (RET) moves there.
+
+#define KEYS(L1,R1, L2,R2, L3,R3, T0,T1,T2,T3,T4,T5) \
+    &kp TAB        L1 R1  &kp BSPC \
+    &mt LCTRL ESC  L2 R2  &kp RET \
+    &kp LSHFT      L3 R3  &kp RSHFT \
+    T0 T1 T2 T3 T4
+
+#define NUM_TAP TAB
+
+#include "shared/layers.dtsi"

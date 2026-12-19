@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Keymap trainer</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f6f7f5,#171a19);--fg:light-dark(#1d2422,#e4e9e6);--dim:light-dark(#66706c,#919c97);--key:light-dark(#fff,#252a28);--line:light-dark(#cbd2ce,#3b4340);--hold:light-dark(#b45309,#f0a64a);--tap:light-dark(#0f766e,#4fd1bd);--bad:light-dark(#b91c1c,#f87171);--on:light-dark(#fff,#141716)}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:860px;padding:24px 16px;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
+header,nav,footer{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+h1{font-size:18px;margin:0 auto 0 0}
+nav{margin:16px 0 28px}
+button,select{font:inherit;font-size:14px;color:inherit;background:var(--key);border:1px solid var(--line);border-radius:6px;padding:5px 11px;cursor:pointer}
+button[aria-pressed=true]{background:var(--fg);color:var(--bg)}
+#text{font:26px/1.7 ui-monospace,monospace;min-height:136px;overflow-wrap:anywhere}
+#text span{border-bottom:3px solid transparent;white-space:pre-wrap}
+#text .chord{display:inline-block;font-size:18px;border:1px solid var(--line);border-radius:6px;padding:2px 10px;margin:3px}
+#text .done{color:var(--dim);opacity:.55}
+#text .cur{border-color:var(--tap);color:var(--tap)}
+#text .miss{border-color:var(--bad);color:var(--bad)}
+#hint{min-height:52px;margin:12px 0;font-size:18px}
+#hint b.h{color:var(--hold)}#hint b.t{color:var(--tap)}
+#got{font-size:14px;color:var(--bad)}
+#board{display:grid;gap:5px;margin:8px 0 20px}
+.k{height:46px;border:1px solid var(--line);border-radius:6px;background:var(--key);display:flex;align-items:center;justify-content:center;font:13px/1.2 ui-monospace,monospace;white-space:pre;text-align:center;min-width:0;overflow:hidden}
+.k.hold{background:var(--hold);color:var(--on);border-color:var(--hold)}
+.k.tap{background:var(--tap);color:var(--on);border-color:var(--tap)}
+#board.off{visibility:hidden}
+footer{color:var(--dim);font-size:14px;gap:20px}
+</style>
+</head>
+<body>
+<header><h1>Keymap trainer</h1>
+<label>Board <select id="sel"><option value="egret">Egret</option><option value="r41">Reviung41</option><option value="r34">Reviung34</option></select></label>
+<button id="hints" aria-pressed="true">Hints</button></header>
+<nav id="lessons"></nav>
+<div id="text"></div>
+<div id="hint"></div>
+<div id="board"></div>
+<footer><span id="stats"></span><span>Use Chrome: Firefox keeps Ctrl+Shift+P for itself.</span></footer>
+<script>
+// Mirrors config/shared/layers.dtsi. Update both together.
+const L = {
+  BASE: "q w e r t y u i o p a s d f g h j k l ; z x c v b n m , . '".split(" "),
+  NAV: "· · · · · · Home PageDown PageUp End GUI ALT SHFT CTRL CAPS Tab ArrowLeft ArrowDown ArrowUp ArrowRight · · · · · Escape · · · ·".split(" "),
+  SYM: "# $ & * ? ` ( ) @ | : _ - > ! \" [ ] / \\ ~ ^ + < = ~ { } % '".split(" "),
+  NUM: "F1 F2 F3 F4 F5 F12 7 8 9 - GUI ALT SHFT CTRL F11 0 4 5 6 0 F6 F7 F8 F9 F10 , 1 2 3 .".split(" "),
+};
+const HOLD = {NAV: "T1", SYM: "T4", NUM: "T2"};
+const SHORT = {ArrowLeft:"←",ArrowRight:"→",ArrowUp:"↑",ArrowDown:"↓",PageUp:"PgUp",PageDown:"PgDn",Escape:"Esc",Backspace:"Bspc",Delete:"Del",Enter:"Enter"," ":"Space"};
+const nice = k => SHORT[k] || (k.length === 1 ? k.toUpperCase() : k);
+const $ = id => document.getElementById(id);
+let board = "egret", hints = true, lesson = "Shortcuts", toks = [], pos = 0, miss = 0, start = 0, bad = false;
+let weak = {};
+try { weak = JSON.parse(localStorage.weak || "{}"); board = localStorage.board || board; } catch {}
+
+const thumbs = () => ({
+  egret: {T0:"Esc/Ctrl",T1:"Spc/Nav",T2:"Tab/Num",T3:"Shift",T4:"Bspc/Sym",T5:"Enter"},
+  r41:   {T0:"Esc/Ctrl",T1:"Spc/Nav",T2:"Tab/Num",T3:"Shift",T4:"Bspc/Sym"},
+  r34:   {T1:"Spc/Nav",T2:"Ent/Num",T3:"Shift",T4:"Bspc/Sym"},
+}[board]);
+
+// "Ctrl+Shift+p" -> {key, ctrl, shift}
+function parse(s) {
+  const t = {s, key: s, ctrl: false, shift: false};
+  for (;;) {
+    if (t.key.startsWith("Ctrl+")) { t.ctrl = true; t.key = t.key.slice(5); }
+    else if (t.key.startsWith("Shift+")) { t.shift = true; t.key = t.key.slice(6); }
+    else return t;
+  }
+}
+
+// Work out which physical keys produce a target on the current board.
+function plan(t) {
+  let key = t.key, shift = t.shift, layer = "BASE", tap;
+  if (/^[A-Z]$/.test(key)) { key = key.toLowerCase(); shift = true; }
+  if (key === " ") tap = "T1";
+  else if (key === "Backspace") tap = "T4";
+  else if (key === "Delete") { layer = "NAV"; tap = "T4"; }
+  else if (key === "Enter") tap = {egret:"T5", r41:"OR1", r34:"T2"}[board];
+  else if (key === "Tab" && board !== "r34") tap = "T2";
+  else if (key === "Escape" && board !== "r34") tap = "T0";
+  else { layer = ["BASE","NAV","SYM","NUM"].find(n => L[n].includes(key)); tap = L[layer].indexOf(key); }
+  const hold = [], pre = [];
+  if (HOLD[layer]) hold.push(HOLD[layer]);
+  if (t.ctrl) {
+    if (layer === "NAV" || layer === "NUM") hold.push(13);
+    else if (board !== "r34") hold.unshift("T0");
+    else if (layer === "BASE" && typeof tap === "number" && tap % 10 < 5) hold.push(16, 17);
+    else pre.push("T1", 13);
+  }
+  if (shift) hold.push("T3");
+  return {layer, tap, hold, pre};
+}
+
+const keyName = (id, layer) => {
+  if (id === "OR1") return "Enter";
+  return typeof id === "string" ? thumbs()[id] : nice(L[layer][id]);
+};
+
+function drawBoard(p) {
+  const el = $("board"), outer = board === "r41", cols = outer ? 12 : 10;
+  el.innerHTML = ""; el.className = hints ? "" : "off";
+  el.style.gridTemplateColumns = `repeat(${cols/2},1fr) 24px repeat(${cols/2},1fr)`;
+  const add = (id, label, row, col) => {
+    const d = document.createElement("div");
+    d.className = "k" + (p && p.tap === id ? " tap" : p && (p.hold.includes(id) || p.pre.includes(id)) ? " hold" : "");
+    d.textContent = label.length > 3 ? label.replace("/", "\n") : label; d.style.gridRow = row; d.style.gridColumn = col; el.append(d);
+  };
+  const o = outer ? 1 : 0, half = cols / 2, layer = p ? p.layer : "BASE";
+  for (let i = 0; i < 30; i++) {
+    const c = i % 10;
+    const modKey = p && p.pre.includes(i);
+    add(i, modKey ? "F=Ctrl" : nice(L[layer][i]), (i / 10 | 0) + 1, c < 5 ? c + 1 + o : c + 2 + o);
+  }
+  if (outer) ["Tab","Esc/Ctrl","Shift"].forEach((s, i) => add("OL" + i, s, i + 1, 1));
+  if (outer) ["Bspc","Enter","Shift"].forEach((s, i) => add("OR" + i, s, i + 1, 13));
+  const at = {T0: half-2, T1: half-1, T2: half, T3: half+2, T4: half+3, T5: half+4};
+  if (board === "r41") Object.assign(at, {T0: 5, T1: 6, T2: 7, T3: 8, T4: 9});
+  for (const [id, label] of Object.entries(thumbs())) add(id, label, 4, at[id]);
+  if (board === "r41") el.style.gridTemplateColumns = "repeat(6,1fr) 1fr repeat(6,1fr)";
+}
+
+const WORDS = "the and return import const value from with this function that index when point while class build state list print queue block exam jump zero quick over".split(" ");
+const NAMES = "useState MyClass TypeError FastAPI PoseWaypoint React BaseModel TODO HttpClient".split(" ");
+const CODE = ["if (x != null) {", "arr[i] += 1;", "def run(self):", "a => a.id", "#include <keys.h>", "x = {'a': 10}", "git commit -m \"fix\"", "ls ~/src | grep py", "f(*args, **kw)", "val_1 = n % 2", "user@host:/tmp", "$HOME && echo ok", "a[0] <= b[-1]"];
+const KEYS = {
+  Thumbs: ["Enter","Tab","Backspace"," ","Escape","Shift+Tab","Delete"],
+  Shortcuts: ["Ctrl+p","Ctrl+Shift+p","Shift+Tab","Ctrl+p","Ctrl+Shift+p","Shift+Tab","Tab","Escape","Enter","Ctrl+c","Ctrl+v","Ctrl+z","Ctrl+s","Ctrl+f","Ctrl+Shift+f","Ctrl+/","Ctrl+`","Ctrl+Backspace","F12"],
+  Navigation: ["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End","PageUp","PageDown","Delete","Ctrl+ArrowLeft","Ctrl+ArrowRight","Shift+ArrowRight","Shift+ArrowDown","Shift+Home","Shift+End"],
+};
+const pick = a => a[Math.random() * a.length | 0];
+const many = (a, n) => { const r = []; while (r.length < n) { const x = pick(a); if (a.length < 2 || x !== r.at(-1)) r.push(x); } return r; };
+const LESSONS = {
+  Shortcuts: () => many(KEYS.Shortcuts, 20),
+  Thumbs: () => many(KEYS.Thumbs, 20),
+  Words: () => [...many(WORDS, 10).join(" ")],
+  Shift: () => [...many(NAMES, 6).join(" ")],
+  Symbols: () => many([...new Set(L.SYM)], 30),
+  Numbers: () => [...Array.from({length: 7}, () => String(Math.random() * 9999 | 0)).join(" ")],
+  Navigation: () => many(KEYS.Navigation, 20),
+  Code: () => [...many(CODE, 3).join(" ")],
+  "Weak keys": () => {
+    const w = Object.entries(weak).sort((a, b) => b[1] - a[1]).slice(0, 8).map(x => x[0]);
+    return many(w.length ? w : KEYS.Shortcuts, 20);
+  },
+};
+
+function begin(name) {
+  lesson = name; toks = LESSONS[name]().map(parse); pos = miss = start = 0; bad = false;
+  $("got").textContent = ""; draw();
+}
+
+function draw() {
+  for (const b of $("lessons").children) b.setAttribute("aria-pressed", b.textContent === lesson);
+  $("text").replaceChildren(...toks.map((t, i) => {
+    const s = document.createElement("span");
+    const chord = t.s.length > 1;
+    s.textContent = chord ? t.s.split("+").map(nice).join(" + ") : t.s;
+    s.className = (chord ? "chord " : "") + (i < pos ? "done" : i === pos ? (bad ? "cur miss" : "cur") : "");
+    return s;
+  }));
+  const t = toks[pos], mins = start ? (Date.now() - start) / 60000 : 0;
+  const total = pos + miss;
+  $("stats").textContent = total ? `${Math.round(100 * pos / total)}% accuracy` + (mins > 0.03 ? `, ${Math.round(pos / mins)} keys/min` : "") : "Start typing";
+  if (!t) { $("keys").textContent = "Done. Press Enter to go again."; drawBoard(null); return; }
+  const p = plan(t), kb = (c, s) => { const b = document.createElement("b"); b.className = c; b.textContent = s; return b; };
+  const out = [];
+  if (hints) {
+    if (p.pre.length) out.push("Hold ", kb("h", keyName("T1")), ", tap ", kb("h", "F"), " (Ctrl), let go. Then ");
+    if (p.hold.length) out.push("hold ", ...p.hold.flatMap((h, i) => [i ? " and " : "", kb("h", h === 13 ? "F (Ctrl)" : keyName(h, p.layer))]), ", ");
+    out.push("tap ", kb("t", typeof p.tap === "number" ? nice(L.BASE[p.tap]) + (p.layer === "BASE" ? "" : ` (${nice(t.key)})`) : keyName(p.tap)));
+  }
+  $("keys").replaceChildren(...out);
+  drawBoard(p);
+}
+
+addEventListener("keydown", e => {
+  if (["Shift","Control","Alt","Meta","CapsLock","AltGraph"].includes(e.key)) return;
+  if (e.ctrlKey && e.key.toLowerCase() === "r") return; // leave reload working
+  e.preventDefault();
+  if (e.repeat) return;
+  const t = toks[pos];
+  if (!t) { if (e.key === "Enter") begin(lesson); return; }
+  start ||= Date.now();
+  const named = t.key.length > 1, fold = t.ctrl || t.shift;
+  const same = fold ? e.key.toLowerCase() === t.key.toLowerCase() : e.key === t.key;
+  // Plain characters may need shift to produce, so only check it on chords and named keys.
+  const ok = same && e.ctrlKey === t.ctrl && !e.altKey && !e.metaKey && (!(named || fold) || e.shiftKey === t.shift);
+  if (ok) {
+    pos++;
+    if (!bad && weak[t.s]) { if (!--weak[t.s]) delete weak[t.s]; }
+    bad = false; $("got").textContent = "";
+  } else {
+    if (e.key === "Backspace" && !e.ctrlKey && bad) return; // reflex correction
+    miss++; bad = true; weak[t.s] = (weak[t.s] || 0) + 2;
+    $("got").textContent = "You pressed " + [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", nice(e.key)].filter(Boolean).join(" + ");
+  }
+  try { localStorage.weak = JSON.stringify(weak); } catch {}
+  draw();
+});
+
+$("hint").innerHTML = '<div id="keys"></div><div id="got"></div>';
+for (const n of Object.keys(LESSONS)) {
+  const b = document.createElement("button"); b.textContent = n;
+  b.onclick = () => { b.blur(); begin(n); }; $("lessons").append(b);
+}
+$("sel").value = board;
+$("sel").onchange = e => { board = e.target.value; e.target.blur(); try { localStorage.board = board; } catch {} draw(); };
+$("hints").onclick = e => { hints = !hints; e.target.setAttribute("aria-pressed", hints); e.target.blur(); draw(); };
+begin("Shortcuts");
+</script>
+</body>
+</html>
