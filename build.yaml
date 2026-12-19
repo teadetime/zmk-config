@@ -19,13 +19,13 @@ include:
   #   shield: a_dux_right
   # - board: nice_nano_v2
   #   shield: reviung34_nate
-  - board: nice_nano_v2
+  - board: nice_nano//zmk
     shield: osprette_nate
-  - board: nice_nano_v2
+  - board: nice_nano//zmk
     shield: egret
-  - board: nice_nano_v2
+  - board: nice_nano//zmk
     shield: reviung34_nate
-  - board: nice_nano_v2
+  - board: nice_nano//zmk
     shield: reviung41
 
   # - board: nice_nano_v2
